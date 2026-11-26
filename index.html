@@ -347,6 +347,18 @@ header .org{margin:2px 0 0;color:var(--ink-2);font-size:13px}
 #night .msg{font-size:12.5px;margin-top:6px;min-height:1em} #night .msg.err{color:var(--lost)} #night .msg.ok{color:var(--live)}
 @media (max-width:760px){ #night .nbar,#night .nbody{padding-left:14px;padding-right:14px} }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Point GPS au clic sur la carte */
+.leaflet-popup.gpsp .leaflet-popup-content-wrapper{background:var(--panel);color:var(--ink);border:1px solid var(--signal);border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.5)}
+.leaflet-popup.gpsp .leaflet-popup-tip{background:var(--panel);border:1px solid var(--signal)}
+.leaflet-popup.gpsp .leaflet-popup-content{margin:10px 12px;font-size:13px;line-height:1.4;min-width:230px}
+.leaflet-popup.gpsp a.leaflet-popup-close-button{color:var(--ink-2)}
+.gpsp h4{margin:0 0 6px;font-family:var(--cond);font-weight:700;font-size:16px;color:var(--signal)}
+.gpsp table{border-collapse:collapse;width:100%}
+.gpsp th{text-align:left;font-weight:400;color:var(--ink-2);padding:3px 8px 3px 0;white-space:nowrap;width:1%}
+.gpsp td{padding:3px 0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;white-space:nowrap}
+.gpsp button{margin-left:6px;font:inherit;font-family:var(--font);font-size:11px;padding:1px 7px;border-radius:4px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+.gpsp button.ok{border-color:var(--live);color:var(--live)}
+.gpsp .near{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);color:var(--ink-2);font-size:12px}
 </style>
 </head>
 <body>
@@ -523,7 +535,10 @@ function createPane(i){
   L.control.zoom({position:"bottomright"}).addTo(m);
   const lay=makeLayers(); lay["Topo (OpenTopoMap)"].addTo(m);
   const sites=L.layerGroup().addTo(m);
-  m.on("click",()=>sites.eachLayer(l=>l.closeTooltip&&l.closeTooltip()));   // toucher ailleurs = fermer
+  m.on("click",e=>{   // toucher ailleurs = fermer la fiche chantier ouverte, sinon donner le point GPS
+    let open=false; sites.eachLayer(l=>{ if(l.isTooltipOpen&&l.isTooltipOpen()){ open=true; l.closeTooltip(); } });
+    if(!open) gpsPick(m,e);
+  });
   const ov=makeOverlays(); ov["Chantiers du jour"]=sites;
   L.control.layers(lay,ov,{position:"topright"}).addTo(m);
   L.control.scale({imperial:false,position:"bottomleft"}).addTo(m);
@@ -1554,6 +1569,37 @@ function nightLeft(st,last){
   return `<div class="nf${min<=30?" bad":min<=60?" warn":""}">Nuit aéronautique dans <b>${dur(min)}</b> à sa position (${hm(ns)} UTC)</div>`;
 }
 
+/* ---------- Point GPS au clic sur la carte (comme le suivi flotte AS 332) ---------- */
+function dmsPart(v,deg3,pos,neg){
+  const h=v<0?neg:pos, a=Math.abs(v);
+  let d=Math.floor(a), m=Math.floor((a-d)*60), sec=Math.round(((a-d)*60-m)*600)/10;
+  if(sec>=60){ sec=0; m+=1; } if(m>=60){ m=0; d+=1; }
+  return String(d).padStart(deg3?3:2,"0")+"°"+String(m).padStart(2,"0")+"'"+sec.toFixed(1).padStart(4,"0")+'"'+h;
+}
+const dms=(lat,lon)=>dmsPart(lat,false,"N","S")+" "+dmsPart(lon,true,"E","W");
+function copyText(txt,btn){
+  const done=()=>{ btn.textContent="Copié"; btn.classList.add("ok"); setTimeout(()=>{ btn.textContent="Copier"; btn.classList.remove("ok"); },1500); };
+  (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(done).catch(()=>{
+    const t=document.createElement("textarea"); t.value=txt; document.body.appendChild(t); t.select();
+    try{ document.execCommand("copy"); done(); }catch(_){} t.remove(); });
+}
+function gpsPick(map,e){
+  let lon=e.latlng.lng; lon=((lon+180)%360+360)%360-180;   // carte déroulée au-delà de ±180°
+  const lat=e.latlng.lat, p={lat,lon};
+  const rows=[["DDM",ddm(lat,lon)],["DMS",dms(lat,lon)],["DD",lat.toFixed(6)+", "+lon.toFixed(6)]];
+  let near="";
+  const nb=(typeof BASES!=="undefined"?BASES:[]).map(b=>({b,km:haversineKm(p,b)})).sort((x,y)=>x.km-y.km)[0];
+  if(nb){
+    const brg=Math.round(bearingDeg(nb.b,p))%360;
+    near=nb.km<0.05?`Sur la base ${esc(nb.b.name)}`
+      :`${nb.km<10?nb.km.toFixed(1):Math.round(nb.km)} km au ${String(brg).padStart(3,"0")}° (${CARD[Math.round(brg/45)%8]}) de la base ${esc(nb.b.name)}`;
+  }
+  const el=document.createElement("div");
+  el.innerHTML=`<h4>Point GPS</h4><table>${rows.map((r,i)=>`<tr><th>${r[0]}</th><td>${esc(r[1])}<button type="button" data-i="${i}">Copier</button></td></tr>`).join("")}</table>${near?`<div class="near">${near}</div>`:""}`;
+  el.querySelectorAll("button").forEach(b=>b.onclick=ev=>{ ev.stopPropagation(); copyText(rows[+b.dataset.i][1],b); });
+  L.popup({className:"gpsp",maxWidth:340,autoPanPadding:[20,20]}).setLatLng(e.latlng).setContent(el).openOn(map);
+}
+
 function drawBases(layer){
   if(!layer) return;
   layer.clearLayers();
@@ -2246,6 +2292,7 @@ function openHist(){
     L.control.scale({imperial:false,position:"bottomleft"}).addTo(hist.map);
     hist.baseLayer=L.layerGroup().addTo(hist.map); drawBases(hist.baseLayer);
     hist.layer=L.layerGroup().addTo(hist.map);
+    hist.map.on("click",e=>gpsPick(hist.map,e));
   }
   setTimeout(()=>hist.map.invalidateSize(),60);
   document.getElementById("h-load").focus();
