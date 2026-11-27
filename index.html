@@ -1046,6 +1046,18 @@ function subscribeFleetPositions(){
     });
 }
 function isAuthError(e){ const m=String(e&&(e.message||e.code)||e||""); return /jwt|token|401|PGRST30/i.test(m); }
+/* 27.11.2026 — Positions aberrantes : un traceur sans fix GPS renvoie 0/0 (golfe de Guinée),
+   ou une trame avec latitude et longitude inversées place l'appareil en Afrique de l'Est.
+   Ces points sont écartés partout (carte, traces, journal, analyse) : l'appareil reste
+   affiché à sa dernière position valide. Zone d'emploi élargie : Europe de l'Ouest. */
+const POS_ZONE={latMin:30,latMax:62,lonMin:-15,lonMax:25};
+function posOk(p){
+  if(!p) return false;
+  const la=+p.lat, lo=+p.lon;
+  if(p.lat==null||p.lon==null||!Number.isFinite(la)||!Number.isFinite(lo)) return false;
+  if(Math.abs(la)<0.5&&Math.abs(lo)<0.5) return false;
+  return la>=POS_ZONE.latMin&&la<=POS_ZONE.latMax&&lo>=POS_ZONE.lonMin&&lo<=POS_ZONE.lonMax;
+}
 async function load(retried){
   if(loading) return;
   // 02.11.2026 — Onglet caché ou écran verrouillé : une lecture allégée toutes les 2 min seulement,
@@ -1071,14 +1083,14 @@ async function load(retried){
     const fullDue=!posCache.at || Date.now()-posCache.at>CONFIG.fullMs || Date.parse(since)<posCache.since-60000 || posCache.regs!==regsKey;
     if(fullDue){
       const [lasts,wins]=await Promise.all([
-        Promise.all(fleet.map(a=>sb.from("fleet_positions").select(PCOLS).eq("reg",a.reg).order("fix_time",{ascending:false}).limit(2))),
+        Promise.all(fleet.map(a=>sb.from("fleet_positions").select(PCOLS).eq("reg",a.reg).order("fix_time",{ascending:false}).limit(20))),
         Promise.all(fleet.map(a=>sb.from("fleet_positions").select(PCOLS).eq("reg",a.reg).gte("fix_time",since).order("fix_time",{ascending:false}).limit(1000))),
       ]);
       const bad=[...lasts,...wins].find(r=>r.error); if(bad) throw bad.error;
       state={};
       fleet.forEach((a,i)=>{
-        const two=lasts[i].data||[];
-        const all=(wins[i].data||[]).slice().reverse();   // ordre chronologique pour les traces et l'analyse des vols
+        const two=(lasts[i].data||[]).filter(posOk);   // 20 derniers points lus, les 2 derniers valides gardés
+        const all=(wins[i].data||[]).filter(posOk).reverse();   // ordre chronologique pour les traces et l'analyse des vols
         state[a.reg]={ac:a,last:two[0]||null,prev:two[1]||null,all,
           trail:all.filter(p=>new Date(p.fix_time)>=winStart), an:analyze(all)};
       });
@@ -1096,7 +1108,7 @@ async function load(retried){
       if(r.error) throw r.error;
       if((r.data||[]).length>=1000){ posCache.at=0; loading=false; return load(retried); }   // trop de points : relecture complète
       const byReg={};
-      (r.data||[]).forEach(p=>{ (byReg[p.reg]=byReg[p.reg]||[]).push(p); });
+      (r.data||[]).filter(posOk).forEach(p=>{ (byReg[p.reg]=byReg[p.reg]||[]).push(p); });
       const sinceMs=Date.parse(since);
       fleet.forEach(a=>{
         const s=state[a.reg]; if(!s) return;
