@@ -495,6 +495,8 @@ const CONFIG = {
 };
 // Chantiers du jour : table fleet_worksites du projet SMS, copiée depuis l'agenda Operations
 const WORKSITES = { table:"fleet_worksites", nearKm:2, tz:"Europe/Paris" };
+// 04.12.2026 — Les missions SAF International (Day Plan Operations) ne sont pas affichées sur le suivi B3.
+const WS_ON=false;
 // Bases SAF : valeurs par défaut, remplacées par la table fleet_bases dès la première lecture
 let BASES = [
   {name:"LFKA Albertville", lat:45.6276, lon:6.3297, radius_m:600},
@@ -539,7 +541,7 @@ function createPane(i){
     let open=false; sites.eachLayer(l=>{ if(l.isTooltipOpen&&l.isTooltipOpen()){ open=true; l.closeTooltip(); } });
     if(!open) gpsPick(m,e);
   });
-  const ov=makeOverlays(); ov["Chantiers du jour"]=sites;
+  const ov=makeOverlays(); if(WS_ON) ov["Chantiers du jour"]=sites;
   L.control.layers(lay,ov,{position:"topright"}).addTo(m);
   L.control.scale({imperial:false,position:"bottomleft"}).addTo(m);
   const baseLayer=L.layerGroup().addTo(m); drawBases(baseLayer);
@@ -937,11 +939,11 @@ function detailsHTML(reg){
    Données copiées de l'agenda « SAF International — Operations » par la fonction ops-worksites-sync :
    point principal (1re DZ, sinon LZ, sinon lieu), points DZ/LZ (features) et trajet (route).
    Le survol d'un marqueur affiche le détail ; un appui l'affiche aussi sur écran tactile. */
-let worksites=[], wsOff=false;
+let worksites=[], wsOff=!WS_ON;
 const todayLocal=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:WORKSITES.tz}).format(new Date());
 const tShort=t=>t?String(t).slice(0,5):"";
 async function loadWorksites(){
-  if(wsOff) return;
+  if(wsOff){ worksites=[]; return; }
   const r=await sb.from(WORKSITES.table).select("*").eq("work_date",todayLocal()).order("start_time",{ascending:true,nullsFirst:false});
   if(r.error){
     // Table pas encore créée : la couche reste vide, sans message d'erreur
@@ -2468,7 +2470,7 @@ async function analyzeFlight(r){
   const [gnd,parks,ws]=await Promise.all([
     elevations(pts),
     parksAround(pts),
-    sb.from("fleet_worksites").select("name,lat,lon,reg,work_date").gte("work_date",dayShift(day,-1)).lte("work_date",day).then(x=>x.data||[]).catch(()=>[]),
+    WS_ON ? sb.from("fleet_worksites").select("name,lat,lon,reg,work_date").gte("work_date",dayShift(day,-1)).lte("work_date",day).then(x=>x.data||[]).catch(()=>[]) : Promise.resolve([]),
   ]);
   const ends=[pts[0],pts[pts.length-1]];
   const nearSite=p=>ends.some(e=>haversineKm(p,e)<FDM.clearKm)
